@@ -118,7 +118,7 @@ The log is in `~/.local/state/meet-auto.log` (written when started from a shortc
 ## Start over or uninstall
 
 ```bash
-meet-auto reset       # remove your settings and shortcuts, then run: meet-auto setup
+meet-auto reset       # remove your settings, restore default shortcuts; then run: meet-auto setup
 meet-auto uninstall   # remove everything install.sh and setup added
 ```
 

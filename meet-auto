@@ -152,14 +152,15 @@ remove_shortcuts() {
   echo "✓ Shortcuts removed"
 }
 
-# Forget the saved links, page and shortcuts; the install stays.
+# Forget the saved links and page, and put the shortcuts back to the defaults
+# (pressing one then asks the setup questions). The install stays.
 reset() {
-  confirm "Remove your meet-auto settings (links, page, shortcuts)?" || { echo "Nothing removed."; return; }
+  confirm "Remove your meet-auto settings and restore the default shortcuts?" || { echo "Nothing removed."; return; }
   rm -f "${CONFIG%/*}/config" "${CONFIG%/*}/test-config"
   echo "✓ Settings removed"
-  remove_shortcuts
+  TIMUR_KEY="SUPER + ALT + D" ALLHANDS_KEY="SUPER + ALT + A" write_shortcuts
   echo
-  echo "Run 'meet-auto setup' to set it up again."
+  echo "Run 'meet-auto setup' (or press a shortcut) to set it up again."
 }
 
 # Undo install.sh and setup. The project folder itself is kept.
