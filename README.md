@@ -10,8 +10,8 @@ It runs entirely on this computer, with no Claude or other online service involv
 
 For the Timur call, it:
 
-1. Opens the Meet in your normal Brave (your existing Google and Timur logins) → **workspace 1 on HDMI-A-1**
-2. Opens or reuses the page you chose in setup, in its own window → **workspace 2 on DP-3**
+1. Opens the Meet in your normal Brave (your existing Google and Timur logins) → **workspace 1** on the monitor you chose for the Meet
+2. Opens or reuses the page you chose in setup, in its own window → **workspace 2** on the monitor you chose for the page
 3. Joins with **camera and mic on**
 4. Clicks **Share screen** and shares the Timur tab (no picker)
 5. Shows a notification: "Joined and presenting", or why it stopped
@@ -41,7 +41,17 @@ Page to present in the Timur call: https://your-app.example.com/daily-standup
 All Hands Meet link: https://meet.google.com/klm-nopq-rst
 Shortcut for Timur [SUPER + ALT + D]:
 Shortcut for All Hands [SUPER + ALT + A]:
+
+Monitors (left to right):
+  1) DP-3  Dell Inc. DELL SE2419HR 1920x1080
+  2) HDMI-A-1  Dell Inc. DELL SE2419HR 1920x1080
+Monitor for the Meet (workspace 1) [DP-3]: 2
+Monitor for the page (workspace 2) [HDMI-A-1]: 1
 ```
+
+With one monitor (e.g. a laptop) it doesn't ask: the Meet goes on workspace 1 and the page on
+workspace 2 of that monitor. If a saved monitor isn't connected when you run it, the windows go
+to the monitors that are.
 
 You can paste the full Meet link or only the code (`abc-defg-hij`). For shortcuts, type keys like
 `super alt d`; a key already used by something else is refused and asked again. The answers
@@ -96,7 +106,8 @@ On Monday: press the Timur shortcut. When that call ends, press the All Hands sh
 |---|---|
 | Meet links, page to present, shortcuts | Run `meet-auto setup` |
 | Add another call | Add `STANDUP2_MEET=https://meet.google.com/xxx-xxxx-xxx` to `~/.config/meet-auto/config`, then in `meet-auto` add `standup2` to both `case` lists, copying the `allhands` lines (join only), and add a shortcut |
-| Monitors / workspaces | `meet-auto`: `MEET_MONITOR`, `MEET_SLOT`, `APP_MONITOR`, `APP_SLOT` |
+| Monitors | Run `meet-auto setup` |
+| Workspace numbers (1 and 2) | `meet-auto`: `MEET_SLOT`, `APP_SLOT` |
 
 After editing anything in `extension/`, open `brave://extensions` and click reload ↻ on
 **Meet auto-present** (or restart Brave).
@@ -110,7 +121,7 @@ After editing anything in `extension/`, open `brave://extensions` and click relo
 | Notification "timed out waiting for …" | Google probably renamed a Meet button. Update the matching text in `extension/background.js` (`Join now`, `Turn on camera`, `Share screen`, `Leave call`, …) |
 | Notification "Timur isn't logged in" | Log into Timur in Brave |
 | Brave shows a tab picker instead of sharing | Brave was started before the flag was added. Quit Brave completely and start it again |
-| Windows land on the wrong monitor | Check monitor names with `hyprctl monitors` and update `MEET_MONITOR` / `APP_MONITOR` |
+| Windows land on the wrong monitor | Run `meet-auto setup` and pick the monitors again |
 | Extension errors | `brave://extensions` → Meet auto-present → **Service worker** → Console |
 
 The log is in `~/.local/state/meet-auto.log` (written when started from a shortcut).

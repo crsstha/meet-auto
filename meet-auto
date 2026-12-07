@@ -14,12 +14,11 @@
 # (./extension), triggered by #meet-auto (join + present) or #meet-auto-join
 # (join only) on the link.
 # This script opens the link and places the windows:
-#   Meet  -> workspace 1 on HDMI-A-1
-#   Timur -> workspace 2 on DP-3
+#   Meet  -> workspace 1 on the monitor chosen in setup
+#   page  -> workspace 2 on the monitor chosen in setup (same one if there's only one)
 set -uo pipefail
 
-MEET_MONITOR=HDMI-A-1 MEET_SLOT=1
-APP_MONITOR=DP-3 APP_SLOT=2
+MEET_SLOT=1 APP_SLOT=2
 MARKER=SHARE-ME
 LOG="${XDG_STATE_HOME:-$HOME/.local/state}/meet-auto.log"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/meet-auto/config"
@@ -109,6 +108,54 @@ LUA
   echo "Shortcuts: $TIMUR_KEY = Timur, $ALLHANDS_KEY = All Hands"
 }
 
+# Connected monitors, one connector name per line (e.g. eDP-1, HDMI-A-1).
+monitors() { hyprctl monitors -j 2>/dev/null | jq -r 'sort_by(.x) | .[].name'; }
+
+# "2" or "HDMI-A-1" -> that monitor's name.
+pick_monitor() {
+  local -a mons
+  mapfile -t mons < <(monitors)
+  if [[ $1 =~ ^[0-9]+$ ]] && (($1 >= 1 && $1 <= ${#mons[@]})); then
+    echo "${mons[$1 - 1]}"
+    return
+  fi
+  local m
+  for m in "${mons[@]}"; do
+    [[ ${m,,} == "${1,,}" ]] && { echo "$m"; return; }
+  done
+  echo "  Type a number from 1 to ${#mons[@]}" >&2
+  return 1
+}
+
+# The saved monitor if it's connected, otherwise the Nth connected one (or the
+# last, when there are fewer).
+resolve_monitor() {
+  local -a mons
+  mapfile -t mons < <(monitors)
+  ((${#mons[@]})) || return 0
+  local m
+  for m in "${mons[@]}"; do [[ $m == "$1" ]] && { echo "$m"; return; }; done
+  local i=$(($2 - 1))
+  ((i < ${#mons[@]})) || i=$((${#mons[@]} - 1))
+  echo "${mons[$i]}"
+}
+
+ask_monitors() {
+  local -a mons
+  mapfile -t mons < <(monitors)
+  if ((${#mons[@]} <= 1)); then
+    MEET_MONITOR=${mons[0]:-} APP_MONITOR=${mons[0]:-}
+    echo "One monitor${MEET_MONITOR:+ ($MEET_MONITOR)}: the Meet goes on workspace 1, the page on workspace 2."
+    return
+  fi
+  echo "Monitors (left to right):"
+  hyprctl monitors -j | jq -r 'sort_by(.x) | to_entries[] | "  \(.key + 1)) \(.value.name)  \(.value.make) \(.value.model) \(.value.width)x\(.value.height)"'
+  MEET_MONITOR=$(resolve_monitor "${MEET_MONITOR:-}" 1)
+  APP_MONITOR=$(resolve_monitor "${APP_MONITOR:-}" 2)
+  ask MEET_MONITOR "Monitor for the Meet (workspace 1)" pick_monitor
+  ask APP_MONITOR "Monitor for the page (workspace 2)" pick_monitor
+}
+
 setup() {
   [[ -f $CONFIG ]] && source "$CONFIG"
   echo "meet-auto setup${TEST:+ (TEST settings)}"
@@ -128,9 +175,12 @@ setup() {
       ALLHANDS_KEY=""
     done
   fi
+  echo
+  ask_monitors
   mkdir -p "$(dirname "$CONFIG")"
   {
     printf 'TIMUR_MEET=%q\nTIMUR_URL=%q\nALLHANDS_MEET=%q\n' "$TIMUR_MEET" "$TIMUR_URL" "$ALLHANDS_MEET"
+    printf 'MEET_MONITOR=%q\nAPP_MONITOR=%q\n' "$MEET_MONITOR" "$APP_MONITOR"
     [[ -n ${TEST:-} ]] || printf 'TIMUR_KEY=%q\nALLHANDS_KEY=%q\n' "$TIMUR_KEY" "$ALLHANDS_KEY"
   } >"$CONFIG"
   echo
@@ -200,7 +250,8 @@ if [[ ! -f $CONFIG ]]; then
   fi
 fi
 source "$CONFIG"
-# Older settings stored only the code.
+# Older settings stored only the code, and had no monitors.
+MEET_MONITOR=$(resolve_monitor "${MEET_MONITOR:-}" 1) APP_MONITOR=$(resolve_monitor "${APP_MONITOR:-}" 2)
 TIMUR_MEET=$(meet_url "$TIMUR_MEET") ALLHANDS_MEET=$(meet_url "$ALLHANDS_MEET")
 
 case "$1" in
