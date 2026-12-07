@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# Join a Google Meet in your normal Brave and present the Timur daily-standup.
+#
+#   meet-auto timur      Timur standup  (Super+Alt+D) - joins and presents the Timur page
+#   meet-auto allhands   All Hands      (Super+Alt+A) - leaves any other Meet, joins only (no Timur)
+#   meet-auto setup      Ask again for the Meet links, page to present and shortcuts
+#   meet-auto test ...   Same commands with separate test settings (test setup, test timur, ...)
+#   meet-auto reset      Remove your settings and shortcuts (then run setup again)
+#   meet-auto uninstall  Remove everything install.sh and setup added
+#
+# Settings live in ~/.config/meet-auto/config; the first run asks for them.
+#
+# The joining/presenting is done by the "Meet auto-present" extension
+# (./extension), triggered by #meet-auto (join + present) or #meet-auto-join
+# (join only) on the link.
+# This script opens the link and places the windows:
+#   Meet  -> workspace 1 on HDMI-A-1
+#   Timur -> workspace 2 on DP-3
+set -uo pipefail
+
+MEET_MONITOR=HDMI-A-1 MEET_SLOT=1
+APP_MONITOR=DP-3 APP_SLOT=2
+MARKER=SHARE-ME
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/meet-auto.log"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/meet-auto/config"
+# "meet-auto test <command>" uses separate settings, for trying it on a throwaway Meet.
+if [[ ${1:-} == test ]]; then
+  CONFIG="${CONFIG%/*}/test-config"
+  shift
+  TEST=test
+fi
+SELF="$(realpath "${BASH_SOURCE[0]}")"
+
+BINDINGS="$HOME/.config/hypr/bindings.lua"
+
+# Accepts a full Meet link or just the code; prints the full link.
+meet_url() {
+  local code
+  code=$(grep -oE '[a-z]{3}-[a-z]{4}-[a-z]{3}' <<<"$1" | head -1)
+  [[ -n $code ]] && echo "https://meet.google.com/$code"
+}
+valid_url() { [[ $1 =~ ^https?://[^[:space:]]+$ ]] && echo "$1"; }
+
+# "super alt d" / "SUPER+ALT+D" -> "SUPER + ALT + D". Refuses keys already
+# bound to something other than meet-auto.
+shortcut() {
+  local -a parts mods=()
+  local key m p taken
+  read -ra parts <<<"${1//+/ }"
+  if ((${#parts[@]} < 2)); then
+    echo "  Use modifiers and a key, e.g. SUPER + ALT + D" >&2
+    return 1
+  fi
+  key=${parts[-1]}
+  [[ ${#key} == 1 ]] && key=${key^^}
+  for m in SUPER SHIFT CTRL ALT; do # the order Omarchy lists them in
+    for p in "${parts[@]:0:${#parts[@]}-1}"; do
+      p=${p^^}
+      [[ $p == CONTROL ]] && p=CTRL
+      [[ $p == "$m" ]] && mods+=("$m")
+    done
+  done
+  if ((${#mods[@]} != ${#parts[@]} - 1)); then
+    echo "  Modifiers can be SUPER, SHIFT, CTRL, ALT" >&2
+    return 1
+  fi
+  taken=$(omarchy menu keybindings --print 2>/dev/null | awk -v k="${mods[*]} + $key " '
+    toupper(substr($0, 1, length(k))) == toupper(k) && $0 !~ /→ Meet:/ { sub(/^[^→]*→ */, ""); print; exit }')
+  if [[ -n $taken ]]; then
+    echo "  ${mods[*]} + $key is already used for: $taken" >&2
+    return 1
+  fi
+  printf '%s + ' "${mods[@]}"
+  echo "$key"
+}
+
+ask() { # variable prompt validator
+  local current=${!1:-} answer
+  while :; do
+    read -rp "$2${current:+ [$current]}: " answer
+    answer=${answer:-$current}
+    if answer=$("$3" "$answer") && [[ -n $answer ]]; then
+      printf -v "$1" '%s' "$answer"
+      return
+    fi
+    echo "  Try again."
+  done
+}
+
+write_shortcuts() {
+  if [[ ! -f $BINDINGS ]]; then
+    echo "No $BINDINGS: add shortcuts for 'meet-auto timur' and 'meet-auto allhands' yourself."
+    return
+  fi
+  cp "$BINDINGS" "$BINDINGS.bak.$(date +%s)"
+  # Drop the old meet-auto block, then append the new one.
+  awk '/^-- >>> meet-auto >>>/ { skip = 1 } !skip { print } /^-- <<< meet-auto <<</ { skip = 0 }' \
+    "$BINDINGS" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' >"$BINDINGS.tmp"
+  cat >>"$BINDINGS.tmp" <<LUA
+
+-- >>> meet-auto >>>
+-- Join a Meet (and present a page) with meet-auto. Change with: meet-auto setup
+o.bind("$TIMUR_KEY", "Meet: Timur + present", os.getenv("HOME") .. "/.local/bin/meet-auto timur")
+o.bind("$ALLHANDS_KEY", "Meet: All Hands (join only)", os.getenv("HOME") .. "/.local/bin/meet-auto allhands")
+-- <<< meet-auto <<<
+LUA
+  mv "$BINDINGS.tmp" "$BINDINGS"
+  hyprctl reload >/dev/null 2>&1 || true
+  echo "Shortcuts: $TIMUR_KEY = Timur, $ALLHANDS_KEY = All Hands"
+}
+
+setup() {
+  [[ -f $CONFIG ]] && source "$CONFIG"
+  echo "meet-auto setup${TEST:+ (TEST settings)}"
+  echo
+  # Links are always typed fresh; only the shortcuts suggest a value.
+  TIMUR_MEET="" TIMUR_URL="" ALLHANDS_MEET=""
+  ask TIMUR_MEET "Timur Meet link" meet_url
+  ask TIMUR_URL "Page to present in the Timur call" valid_url
+  ask ALLHANDS_MEET "All Hands Meet link" meet_url
+  if [[ -z ${TEST:-} ]]; then
+    : "${TIMUR_KEY:=SUPER + ALT + D}" "${ALLHANDS_KEY:=SUPER + ALT + A}"
+    ask TIMUR_KEY "Shortcut for Timur" shortcut
+    while :; do
+      ask ALLHANDS_KEY "Shortcut for All Hands" shortcut
+      [[ $ALLHANDS_KEY != "$TIMUR_KEY" ]] && break
+      echo "  That's the Timur shortcut; pick another."
+      ALLHANDS_KEY=""
+    done
+  fi
+  mkdir -p "$(dirname "$CONFIG")"
+  {
+    printf 'TIMUR_MEET=%q\nTIMUR_URL=%q\nALLHANDS_MEET=%q\n' "$TIMUR_MEET" "$TIMUR_URL" "$ALLHANDS_MEET"
+    [[ -n ${TEST:-} ]] || printf 'TIMUR_KEY=%q\nALLHANDS_KEY=%q\n' "$TIMUR_KEY" "$ALLHANDS_KEY"
+  } >"$CONFIG"
+  echo
+  echo "Saved to $CONFIG"
+  [[ -n ${TEST:-} ]] || write_shortcuts
+}
+
+confirm() {
+  local answer
+  read -rp "$1 [y/N] " answer
+  [[ $answer == [yY]* ]]
+}
+
+remove_shortcuts() {
+  [[ -f $BINDINGS ]] && grep -q '^-- >>> meet-auto >>>' "$BINDINGS" || return 0
+  cp "$BINDINGS" "$BINDINGS.bak.$(date +%s)"
+  sed -i '/^-- >>> meet-auto >>>/,/^-- <<< meet-auto <<</d' "$BINDINGS"
+  hyprctl reload >/dev/null 2>&1 || true
+  echo "✓ Shortcuts removed"
+}
+
+# Forget the saved links, page and shortcuts; the install stays.
+reset() {
+  confirm "Remove your meet-auto settings (links, page, shortcuts)?" || { echo "Nothing removed."; return; }
+  rm -f "${CONFIG%/*}/config" "${CONFIG%/*}/test-config"
+  echo "✓ Settings removed"
+  remove_shortcuts
+  echo
+  echo "Run 'meet-auto setup' to set it up again."
+}
+
+# Undo install.sh and setup. The project folder itself is kept.
+uninstall() {
+  confirm "Uninstall meet-auto (settings, shortcuts, Brave extension, command)?" || { echo "Nothing removed."; return; }
+  local flags="$HOME/.config/brave-flags.conf"
+  rm -rf "${CONFIG%/*}" "$LOG"
+  echo "✓ Settings and log removed"
+  remove_shortcuts
+  if [[ -f $flags ]]; then
+    cp "$flags" "$flags.bak.$(date +%s)"
+    sed -i -e 's#,[^,]*/meet-auto/extension##; s#^--load-extension=[^,]*/meet-auto/extension,\{0,1\}#--load-extension=#' \
+      -e '/^--load-extension=$/d; /^--auto-select-tab-capture-source-by-title=/d' "$flags"
+    echo "✓ Extension and share flag removed from $flags"
+  fi
+  [[ -L $HOME/.local/bin/meet-auto ]] && rm "$HOME/.local/bin/meet-auto" && echo "✓ meet-auto command removed"
+  echo
+  echo "Quit Brave completely and start it again to unload the extension."
+  echo "The project folder ($(dirname "$SELF")) is kept; run its install.sh to install again."
+}
+
+case "${1:-}" in
+  setup) setup; exit ;;
+  reset) reset; exit ;;
+  uninstall) uninstall; exit ;;
+  timur | allhands) ;;
+  *) echo "usage: meet-auto [test] timur|allhands|setup | reset | uninstall" >&2; exit 2 ;;
+esac
+
+if [[ ! -f $CONFIG ]]; then
+  if [[ -t 0 ]]; then
+    setup
+    echo
+  else
+    # Started from a shortcut: ask in a terminal, then carry on.
+    exec xdg-terminal-exec bash -c '"$0" $2 setup && exec "$0" $2 "$1"' "$SELF" "$1" "${TEST:-}"
+  fi
+fi
+source "$CONFIG"
+# Older settings stored only the code.
+TIMUR_MEET=$(meet_url "$TIMUR_MEET") ALLHANDS_MEET=$(meet_url "$ALLHANDS_MEET")
+
+case "$1" in
+  timur) url=$TIMUR_MEET mode="meet-auto=$(jq -rn --arg u "$TIMUR_URL" '$u|@uri')" ;;
+  allhands) url=$ALLHANDS_MEET mode=meet-auto-join ;;
+esac
+
+if [[ ! -t 1 ]]; then
+  mkdir -p "$(dirname "$LOG")"
+  exec >>"$LOG" 2>&1
+fi
+echo "--- $(date '+%F %T') meet-auto ${TEST:+test }$1"
+
+# Omarchy gives each monitor a block of ten workspaces; slot N = block*10 + N.
+ws_for() {
+  local block
+  block=$(awk -F'\t' -v o="$1" '$2 == o { print $1 }' "$HOME/.local/state/omarchy/monitor-workspaces" 2>/dev/null)
+  if [[ -n $block ]]; then echo $((block * 10 + $2)); else echo "$2"; fi
+}
+meet_ws=$(ws_for "$MEET_MONITOR" "$MEET_SLOT")
+app_ws=$(ws_for "$APP_MONITOR" "$APP_SLOT")
+
+move() { # address workspace monitor
+  hyprctl dispatch "hl.dsp.window.move({ workspace = \"$2\", window = \"address:$1\", follow = false })" >/dev/null 2>&1 ||
+    hyprctl dispatch movetoworkspacesilent "$2,address:$1" >/dev/null
+  # A new workspace appears on the focused monitor; put it where it belongs and show it.
+  hyprctl dispatch "hl.dsp.workspace.move({ workspace = \"$2\", monitor = \"$3\" })" >/dev/null 2>&1
+  hyprctl dispatch "hl.dsp.focus({ workspace = \"$2\" })" >/dev/null 2>&1
+}
+brave_windows() { hyprctl clients -j | jq -c '[.[] | select(.class == "brave-browser")]'; }
+
+before=$(brave_windows | jq -c '[.[].address]')
+code=${url##*/}
+setsid -f brave --new-window "$url#$mode" >/dev/null 2>&1
+
+# Wait (up to 60 s) for the Meet window and the Timur window, then place them.
+meet_addr="" app_done=""
+[[ $mode == meet-auto=* ]] || app_done=skip # join-only: no Timur window
+for _ in $(seq 120); do
+  wins=$(brave_windows)
+  if [[ -z $meet_addr ]]; then
+    meet_addr=$(jq -r --argjson before "$before" --arg code "$code" '
+      [.[] | select((.address as $a | $before | index($a)) == null)
+           | select(.title | test("^Meet|" + $code))][0].address // empty' <<<"$wins")
+    if [[ -n $meet_addr ]]; then move "$meet_addr" "$meet_ws" "$MEET_MONITOR"; echo "meet window -> $meet_ws"; fi
+  fi
+  if [[ -z $app_done ]]; then
+    app=$(jq -c --arg m "$MARKER" '[.[] | select(.title | startswith($m))][0] // empty' <<<"$wins")
+    if [[ -n $app ]]; then
+      [[ $(jq -r .workspace.name <<<"$app") == "$app_ws" ]] || move "$(jq -r .address <<<"$app")" "$app_ws" "$APP_MONITOR"
+      app_done=1
+      echo "timur window -> $app_ws"
+    fi
+  fi
+  [[ -n $meet_addr && -n $app_done ]] && break
+  sleep 0.5
+done
+
+if [[ -n $meet_addr ]]; then
+  hyprctl dispatch "hl.dsp.focus({ window = \"address:$meet_addr\" })" >/dev/null 2>&1 ||
+    hyprctl dispatch focuswindow "address:$meet_addr" >/dev/null 2>&1
+fi
+[[ -n $meet_addr ]] || echo "meet window not found"
+[[ -n $app_done ]] || echo "timur window not found (is the extension loaded? is Timur logged in?)"

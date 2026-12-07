@@ -1,0 +1,126 @@
+# meet-auto
+
+One keypress to join a Google Meet in Brave, and for the Timur call, present a page of your choice (e.g. Timur daily-standup).
+It runs entirely on this computer, with no Claude or other online service involved.
+
+| Shortcut | Command | What happens |
+|---|---|---|
+| your Timur shortcut (default `Super+Alt+D`) | `meet-auto timur` | Joins the **Timur** call and presents the page you chose in setup |
+| your All Hands shortcut (default `Super+Alt+A`) | `meet-auto allhands` | Leaves the Timur call, joins **All Hands** (camera and mic on, nothing presented) |
+
+For the Timur call, it:
+
+1. Opens the Meet in your normal Brave (your existing Google and Timur logins) → **workspace 1 on HDMI-A-1**
+2. Opens or reuses the page you chose in setup, in its own window → **workspace 2 on DP-3**
+3. Joins with **camera and mic on**
+4. Clicks **Share screen** and shares the Timur tab (no picker)
+5. Shows a notification: "Joined and presenting", or why it stopped
+
+For All Hands, it only does steps 1 and 3 (the Timur page isn't opened or shared).
+
+## Requirements
+
+- Omarchy / Hyprland
+- Brave (`/usr/bin/brave`, which reads `~/.config/brave-flags.conf`)
+- `jq`, `notify-send`
+- Logged into Google and Timur in Brave
+- Meet allowed to use camera and microphone in Brave (allow it once when Meet asks)
+
+## Install
+
+```bash
+cd ~/Projects/meet-auto
+./install.sh
+```
+
+At the end it asks for:
+
+```
+Timur Meet link: https://meet.google.com/abc-defg-hij
+Page to present in the Timur call: https://your-app.example.com/daily-standup
+All Hands Meet link: https://meet.google.com/klm-nopq-rst
+Shortcut for Timur [SUPER + ALT + D]:
+Shortcut for All Hands [SUPER + ALT + A]:
+```
+
+You can paste the full Meet link or only the code (`abc-defg-hij`). For shortcuts, type keys like
+`super alt d`; a key already used by something else is refused and asked again. The answers
+are saved in `~/.config/meet-auto/config`, and the shortcuts are written to `~/.config/hypr/bindings.lua`. If there's no config yet, the first shortcut press opens a
+terminal and asks the same questions before joining.
+
+Then **quit Brave completely and start it again**.
+
+`install.sh` is safe to run again, for example after moving this folder. It:
+
+- links `meet-auto` to `~/.local/bin/meet-auto`
+- adds `extension/` to `--load-extension` in `~/.config/brave-flags.conf`, and adds
+  `--auto-select-tab-capture-source-by-title=SHARE-ME`
+- runs `meet-auto setup` (the questions above)
+
+It backs up each file it changes first (`*.bak.<timestamp>`).
+
+## Run
+
+Press the shortcut, or from a terminal:
+
+```bash
+meet-auto timur
+meet-auto allhands
+```
+
+On Monday: press the Timur shortcut. When that call ends, press the All Hands shortcut.
+
+## What you'll see
+
+- **"Meet auto-present started debugging this browser"** bar for a few seconds. The
+  extension needs it to click Join and Share screen (Meet ignores clicks that aren't real).
+  It disappears when the extension is done.
+- **The Timur tab is titled `SHARE-ME`** while shared. That's how Brave knows which tab to
+  share without asking.
+- **Ordinary Meet links are not affected.** The extension only acts on links ending in
+  `#meet-auto` (join and present) or `#meet-auto-join` (join only), which only the script opens.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `meet-auto` | Opens the Meet link in Brave and moves the windows to their workspaces |
+| `extension/trigger.js` | Starts the extension when a Meet link ends in `#meet-auto` or `#meet-auto-join` |
+| `extension/background.js` | Leaves the other call, opens/marks the Timur tab, joins, turns camera and mic on, presents |
+| `extension/manifest.json` | Extension permissions |
+| `install.sh` | Setup (see above) |
+
+## Change things
+
+| To change | Edit |
+|---|---|
+| Meet links, page to present, shortcuts | Run `meet-auto setup` |
+| Add another call | Add `STANDUP2_MEET=https://meet.google.com/xxx-xxxx-xxx` to `~/.config/meet-auto/config`, then in `meet-auto` add `standup2` to both `case` lists, copying the `allhands` lines (join only), and add a shortcut |
+| Monitors / workspaces | `meet-auto`: `MEET_MONITOR`, `MEET_SLOT`, `APP_MONITOR`, `APP_SLOT` |
+
+After editing anything in `extension/`, open `brave://extensions` and click reload ↻ on
+**Meet auto-present** (or restart Brave).
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Nothing happens on the shortcut | Run `meet-auto timur` in a terminal and read the output |
+| Meet opens but doesn't join or present | Is **Meet auto-present** listed in `brave://extensions`? If not, run `./install.sh` and restart Brave |
+| Notification "timed out waiting for …" | Google probably renamed a Meet button. Update the matching text in `extension/background.js` (`Join now`, `Turn on camera`, `Share screen`, `Leave call`, …) |
+| Notification "Timur isn't logged in" | Log into Timur in Brave |
+| Brave shows a tab picker instead of sharing | Brave was started before the flag was added. Quit Brave completely and start it again |
+| Windows land on the wrong monitor | Check monitor names with `hyprctl monitors` and update `MEET_MONITOR` / `APP_MONITOR` |
+| Extension errors | `brave://extensions` → Meet auto-present → **Service worker** → Console |
+
+The log is in `~/.local/state/meet-auto.log` (written when started from a shortcut).
+
+## Start over or uninstall
+
+```bash
+meet-auto reset       # remove your settings and shortcuts, then run: meet-auto setup
+meet-auto uninstall   # remove everything install.sh and setup added
+```
+
+Both ask before removing anything and back up the files they change. `uninstall` keeps this
+folder (run `./install.sh` to install again). Restart Brave afterwards to unload the extension.

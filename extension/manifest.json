@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Meet auto-present",
+  "version": "1.0",
+  "description": "Meet links opened by meet-auto join with mic + camera on and, for #meet-auto=<url>, present that page.",
+  "icons": { "48": "icon.png" },
+  "permissions": ["debugger", "tabs", "scripting", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["trigger.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
