@@ -1,8 +1,8 @@
-// Joins the Meet tab that sent "meet-auto:start" and presents the Timur tab.
+// Joins the Meet tab that sent "meet-auto:start" and presents the Timur window.
 // Clicks go through chrome.debugger because Meet's "Share screen" needs a real
 // (trusted) click; Brave shows a "started debugging" bar while it's attached.
 
-const MARKER = "SHARE-ME"; // must match --auto-select-tab-capture-source-by-title in ~/.config/brave-flags.conf
+const MARKER = "SHARE-ME"; // window title that meet-auto's share-picker looks for
 const MEET_CODE = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,14 +21,23 @@ function notify(title, message) {
 
 async function run(meetTab, { present, appUrl }) {
   try {
+    // Brave asks for the mic and camera on every visit unless Meet is allowed;
+    // its prompt can't be clicked from here, so allow them for Meet up front.
+    for (const kind of ["microphone", "camera"]) {
+      await chrome.contentSettings[kind].set({ primaryPattern: "https://meet.google.com/*", setting: "allow" });
+    }
     await leaveOtherMeets(meetTab.id);
+    // Timur first: open it, click Present, and only then join and share its window.
+    let warning = null;
     if (present) {
       const app = await timurTab(appUrl);
       await markForSharing(app.id);
+      warning = await presentPage(app.id);
+      await chrome.windows.update(meetTab.windowId, { focused: true }).catch(() => {});
     }
     await drive(meetTab.id, present);
     notify(present ? "Joined and presenting" : "Joined",
-      present ? "Timur daily standup is on screen." : "Camera and mic are on.");
+      warning || (present ? "Timur daily standup is on screen." : "Camera and mic are on."));
   } catch (err) {
     console.error(err);
     notify("Meet automation stopped", `${err.message} — finish by hand.`);
@@ -52,12 +61,16 @@ async function leaveOtherMeets(keepId) {
   }
 }
 
-// Reuse the open Timur tab (in a window of its own), or open one.
+// Reuse the open Timur tab (in a window of its own), or open one. run() then
+// makes that window full screen.
 async function timurTab(appUrl) {
   let app = (await chrome.tabs.query({})).find((t) => t.url?.startsWith(appUrl));
   if (app) {
     const siblings = await chrome.tabs.query({ windowId: app.windowId });
-    if (siblings.length > 1) await chrome.windows.create({ tabId: app.id, focused: false });
+    if (siblings.length > 1) {
+      await chrome.windows.create({ tabId: app.id, focused: false });
+      app = await chrome.tabs.get(app.id); // now in the new window
+    }
   } else {
     const win = await chrome.windows.create({ url: appUrl, focused: false });
     app = win.tabs[0];
@@ -75,8 +88,8 @@ async function timurTab(appUrl) {
   return app;
 }
 
-// Keep the tab title at MARKER (the app may rename it) so Brave's tab picker
-// auto-selects this tab.
+// Keep the tab title at MARKER (the app may rename it): the window takes the
+// tab's title, and share-picker picks the window by it.
 async function markForSharing(tabId) {
   await chrome.scripting.executeScript({
     target: { tabId },
@@ -107,7 +120,9 @@ function findControl(src) {
   return null;
 }
 
-async function drive(tabId, present) {
+// Attach the debugger to a tab and return helpers that find and really click
+// its controls. Call detach() when done.
+async function controls(tabId) {
   const target = { tabId };
   await chrome.debugger.attach(target, "1.3");
   const send = (method, params) => chrome.debugger.sendCommand(target, method, params);
@@ -128,6 +143,53 @@ async function drive(tabId, present) {
     throw new Error(`timed out waiting for ${what}`);
   };
   const clickIf = async (src) => { const hit = await find(src); if (hit) { await click(hit); await sleep(400); } return hit; };
+  const detach = () => chrome.debugger.detach(target).catch(() => {});
+  return { send, find, click, waitFor, clickIf, detach };
+}
+
+// Make the Timur window full screen and click the page's own "Present" button.
+// The button is hidden (display: none) while the page is 900px wide or less, e.g.
+// while the new window is still tiled, so it's clicked in the page with a user
+// gesture (requestFullscreen needs one) instead of with the mouse.
+// Returns a warning when the page didn't end up full screen (it's shared anyway).
+async function presentPage(tabId) {
+  await sleep(2000); // let meet-auto move the window to its own workspace first
+  // Hyprland only lets the focused window go full screen: unfocused, Present
+  // drops straight back out. Once presenting, focusing Meet doesn't undo it.
+  const tab = await chrome.tabs.get(tabId);
+  await chrome.windows.update(tab.windowId, { focused: true, state: "fullscreen" }).catch(() => {});
+  await sleep(700);
+  const { send, detach } = await controls(tabId);
+  const evaluate = async (expression) => (await send("Runtime.evaluate", {
+    expression, returnByValue: true, userGesture: true,
+  })).result.value;
+  const inPresentMode = () => evaluate("!!document.fullscreenElement");
+  const clickPresent = () => evaluate(`(() => {
+    const b = [...document.querySelectorAll("button")].find((el) =>
+      el.title === "Enter full screen" || el.innerText.trim() === "Present");
+    if (b) b.click();
+    return !!b;
+  })()`);
+  try {
+    if (await inPresentMode()) return null;
+    await sleep(500); // let the page re-lay out at full screen size
+    for (const end = Date.now() + 20_000; !(await clickPresent()); await sleep(500)) {
+      if (Date.now() > end) throw new Error("timed out waiting for the Present button");
+    }
+    await sleep(3500); // check it stayed full screen, not just that it started
+    if (await inPresentMode()) return null;
+    return "Clicked Present on the Timur page but it didn't stay full screen.";
+  } catch (err) {
+    console.warn(err);
+    return `Timur page shared without Present: ${err.message}.`;
+  } finally {
+    await detach();
+  }
+}
+
+// Join the call; when present, share the Timur window (already in Present mode).
+async function drive(tabId, present) {
+  const { send, find, click, waitFor, clickIf, detach } = await controls(tabId);
   const presenting = async () => (await send("Runtime.evaluate", {
     expression: `/You('|’)re presenting|You are presenting|Stop presenting/i.test(document.body.innerText)`,
     returnByValue: true,
@@ -135,11 +197,13 @@ async function drive(tabId, present) {
 
   try {
     if (!(await find("^Leave call"))) {
-      const hit = await waitFor("^(Join now|Ask to join|Join here too|Sign in)$", 60_000, "the Join button");
-      if (/sign in/i.test(hit.label)) throw new Error("not signed in to Google in Brave");
+      // "Join anyway without camera" (or similar) shows when no camera is found.
+      const JOIN = "^(Join now|Ask to join|Join here too|Join anyway|Ask to join anyway)";
+      const hit = await waitFor(`${JOIN}|^Sign in$`, 60_000, "the Join button");
+      if (/^sign in$/i.test(hit.label)) throw new Error("not signed in to Google in Brave");
       await clickIf("^Turn on microphone");
       await clickIf("^Turn on camera");
-      await click(await find("^(Join now|Ask to join|Join here too)$"));
+      await click(await find(JOIN));
       await waitFor("^Leave call", 5 * 60_000, "someone to admit you");
     }
     await sleep(1500);
@@ -156,13 +220,11 @@ async function drive(tabId, present) {
 
     if (present && !(await presenting())) {
       await click(await waitFor("^(Share screen|Present now)", 15_000, "the Share screen button"));
-      await sleep(1500);
-      await clickIf("^A tab"); // older Meet asks what to present first
       for (const end = Date.now() + 20_000; !(await presenting()); await sleep(500)) {
         if (Date.now() > end) throw new Error("presenting didn't start");
       }
     }
   } finally {
-    await chrome.debugger.detach(target).catch(() => {});
+    await detach();
   }
 }

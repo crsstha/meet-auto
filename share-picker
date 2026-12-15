@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Hyprland's screen-share picker (custom_picker_binary in ~/.config/hypr/xdph.conf).
+# For 10 minutes after "meet-auto timur" (it leaves a marker; Brave asks more
+# than once per share) it picks the Timur window, titled SHARE-ME, without
+# asking. Any other share opens the normal picker.
+MARK="${XDG_RUNTIME_DIR:-/tmp}/meet-auto-share"
+if [[ -f $MARK ]] && (($(date +%s) - $(stat -c %Y "$MARK") < 600)); then
+  # Entries are "<id>[HC>]<class>[HT>]<title>[HE>]<address>[HA>]".
+  list=$XDPH_WINDOW_SHARING_LIST
+  while [[ $list == *'[HA>]'* ]]; do
+    entry=${list%%'[HA>]'*}
+    list=${list#*'[HA>]'}
+    title=${entry#*'[HT>]'}
+    title=${title%%'[HE>]'*}
+    if [[ $title == SHARE-ME* ]]; then
+      echo "[SELECTION]/window:${entry%%'[HC>]'*}"
+      exit 0
+    fi
+  done
+fi
+if command -v hyprland-preview-share-picker >/dev/null; then
+  exec hyprland-preview-share-picker "$@"
+fi
+exec hyprland-share-picker "$@"

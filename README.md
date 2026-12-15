@@ -11,12 +11,13 @@ It runs entirely on this computer, with no Claude or other online service involv
 For the Timur call, it:
 
 1. Opens the Meet in your normal Brave (your existing Google and Timur logins) → **workspace 1** on the monitor you chose for the Meet
-2. Opens or reuses the page you chose in setup, in its own window → **workspace 2** on the monitor you chose for the page
-3. Joins with **camera and mic on**
-4. Clicks **Share screen** and shares the Timur tab (no picker)
-5. Shows a notification: "Joined and presenting", or why it stopped
+2. Opens or reuses the page you chose in setup, in its own window, full screen → **workspace 2** on the monitor you chose for the page
+3. Clicks **Present** on the Timur page
+4. Joins with **camera and mic on**
+5. Clicks **Share screen** and shares the Timur **window** (no picker)
+6. Shows a notification: "Joined and presenting", or why it stopped
 
-For All Hands, it only does steps 1 and 3 (the Timur page isn't opened or shared).
+For All Hands, it only does steps 1 and 4 (the Timur page isn't opened or shared).
 
 ## Requirements
 
@@ -24,7 +25,6 @@ For All Hands, it only does steps 1 and 3 (the Timur page isn't opened or shared
 - Brave (`/usr/bin/brave`, which reads `~/.config/brave-flags.conf`)
 - `jq`, `notify-send`
 - Logged into Google and Timur in Brave
-- Meet allowed to use camera and microphone in Brave (allow it once when Meet asks)
 
 ## Install
 

@@ -223,9 +223,17 @@ uninstall() {
   if [[ -f $flags ]]; then
     cp "$flags" "$flags.bak.$(date +%s)"
     sed -i -e 's#,[^,]*/meet-auto/extension##; s#^--load-extension=[^,]*/meet-auto/extension,\{0,1\}#--load-extension=#' \
-      -e '/^--load-extension=$/d; /^--auto-select-tab-capture-source-by-title=/d' "$flags"
+      -e '/^--load-extension=$/d; /^--auto-select-tab-capture-source-by-title=/d; /^--auto-select-screen-capture-source$/d' "$flags"
     echo "✓ Extension and share flag removed from $flags"
   fi
+  local xdph="$HOME/.config/hypr/xdph.conf"
+  if grep -q meet-auto-share-picker "$xdph" 2>/dev/null; then
+    cp "$xdph" "$xdph.bak.$(date +%s)"
+    sed -i 's#custom_picker_binary = .*meet-auto-share-picker#custom_picker_binary = hyprland-preview-share-picker#' "$xdph"
+    systemctl --user restart xdg-desktop-portal-hyprland 2>/dev/null || true
+    echo "✓ Normal screen-share picker restored in $xdph"
+  fi
+  [[ -L $HOME/.local/bin/meet-auto-share-picker ]] && rm "$HOME/.local/bin/meet-auto-share-picker"
   [[ -L $HOME/.local/bin/meet-auto ]] && rm "$HOME/.local/bin/meet-auto" && echo "✓ meet-auto command removed"
   echo
   echo "Quit Brave completely and start it again to unload the extension."
@@ -282,6 +290,9 @@ move() { # address workspace monitor
   hyprctl dispatch "hl.dsp.focus({ workspace = \"$2\" })" >/dev/null 2>&1
 }
 brave_windows() { hyprctl clients -j | jq -c '[.[] | select(.class == "brave-browser")]'; }
+
+# Lets share-picker pick the Timur window, without asking, for the next share.
+[[ $mode == meet-auto=* ]] && touch "${XDG_RUNTIME_DIR:-/tmp}/meet-auto-share"
 
 before=$(brave_windows | jq -c '[.[].address]')
 code=${url##*/}
