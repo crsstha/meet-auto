@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Reloads ./extension in Brave after you edit it. Restarting Brave isn't enough:
+# Brave keeps running a cached copy of the extension's background script.
+# It restarts Brave with its DevTools port open, reloads the extension through
+# it, then restarts Brave normally (port closed). Brave restores your tabs.
+set -euo pipefail
+
+EXT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/extension"
+PORT=9222
+
+command -v node >/dev/null || { echo "needs node" >&2; exit 1; }
+
+quit_brave() {
+  pkill -x brave || true
+  for _ in $(seq 40); do pgrep -x brave >/dev/null || return 0; sleep 0.5; done
+  echo "Brave didn't quit" >&2; exit 1
+}
+
+quit_brave
+setsid -f brave --remote-debugging-port=$PORT --enable-unsafe-extension-debugging >/dev/null 2>&1
+for _ in $(seq 40); do curl -s -m1 "localhost:$PORT/json/version" >/dev/null && break; sleep 0.5; done
+
+EXT="$EXT" PORT="$PORT" node -e '
+fetch(`http://localhost:${process.env.PORT}/json/version`).then((r) => r.json()).then(({ webSocketDebuggerUrl }) => {
+  const ws = new WebSocket(webSocketDebuggerUrl);
+  ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Extensions.loadUnpacked", params: { path: process.env.EXT } }));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.error) { console.error("reload failed:", m.error.message); process.exit(1); }
+    process.exit(0);
+  };
+});
+' || { quit_brave; setsid -f brave >/dev/null 2>&1; exit 1; }
+
+quit_brave
+setsid -f brave >/dev/null 2>&1
+echo "✓ Extension reloaded and Brave restarted"

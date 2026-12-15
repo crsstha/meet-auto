@@ -99,6 +99,7 @@ On Monday: press the Timur shortcut. When that call ends, press the All Hands sh
 | `extension/background.js` | Leaves the other call, opens/marks the Timur tab, joins, turns camera and mic on, presents |
 | `extension/manifest.json` | Extension permissions |
 | `install.sh` | Setup (see above) |
+| `reload-extension` | Reloads `extension/` in Brave after you edit it (see below) |
 
 ## Change things
 
@@ -109,8 +110,16 @@ On Monday: press the Timur shortcut. When that call ends, press the All Hands sh
 | Monitors | Run `meet-auto setup` |
 | Workspace numbers (1 and 2) | `meet-auto`: `MEET_SLOT`, `APP_SLOT` |
 
-After editing anything in `extension/`, open `brave://extensions` and click reload ↻ on
-**Meet auto-present** (or restart Brave).
+After editing anything in `extension/`, reload it:
+
+```bash
+./reload-extension
+```
+
+Restarting Brave isn't enough: Brave keeps running a cached copy of the extension's
+background script. The script restarts Brave with its DevTools port open, reloads the
+extension through it, and restarts Brave normally (your tabs come back). Needs `node`.
+Or by hand: `brave://extensions` → **Developer mode** on → reload ↻ on **Meet auto-present**.
 
 ## Troubleshooting
 
